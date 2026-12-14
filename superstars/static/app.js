@@ -10,84 +10,9 @@
     else location.href = url;
   }
 
-  // ---- 날짜 표시는 브라우저에서 다시 계산한다.
-  // 정적 사이트(GitHub Pages)는 게시한 날 기준으로 만들어지므로, 열 때마다 오늘(한국 시간) 기준으로
-  // D데이·'기준' 날짜를 고치고, 게시 뒤에 끝난 일정은 다가올 일정과 '예정된 일정' 탭에서 숨긴다.
-  var WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
-  function pad2(n) { return (n < 10 ? '0' : '') + n; }
-  function todayKST() {
-    try {
-      var s = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
-      if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
-    } catch (e) { /* 아래 방식으로 */ }
-    var d = new Date();
-    return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
-  }
-  function dayNum(s) {                     // 'YYYY-MM-DD' → 1970-01-01 부터 센 날 수
-    var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s || '');
-    return m ? Math.round(Date.UTC(+m[1], +m[2] - 1, +m[3]) / 86400000) : null;
-  }
-  function fmtDate(s) {                    // 서버의 fmt_date 와 같은 모양: 2026.10.31(토)
-    var n = dayNum(s);
-    if (n === null) return '';
-    var d = new Date(n * 86400000);
-    return d.getUTCFullYear() + '.' + pad2(d.getUTCMonth() + 1) + '.' + pad2(d.getUTCDate()) + '(' + WEEKDAYS[d.getUTCDay()] + ')';
-  }
-  function ddayLabel(start, end, today) {  // 서버의 dday_span 과 같은 규칙
-    var s = dayNum(start), e = dayNum(end), t = dayNum(today);
-    if (s === null || t === null) return null;
-    if (e !== null && e > s && s < t && t <= e) return '진행 중';
-    var diff = s - t;
-    if (diff === 0) return '오늘';
-    if (diff === 1) return '내일';
-    return diff > 1 ? 'D-' + diff : '';
-  }
-  function ended(el, t) {
-    var e = dayNum(el.dataset.end);
-    return e !== null && e < t;
-  }
-  function applyDates(root, today) {
-    today = today || todayKST();
-    var t = dayNum(today);
-    if (t === null) return;
-    root.querySelectorAll('[data-today-label]').forEach(function (el) { el.textContent = fmtDate(today) + ' 기준'; });
-    root.querySelectorAll('.dday[data-start]').forEach(function (el) {
-      var label = ddayLabel(el.dataset.start, el.dataset.end, today);
-      if (label === null) return;
-      el.textContent = label;
-      el.classList.toggle('today', label === '오늘' || label === '내일' || label === '진행 중');
-    });
-    // 홈 다가올 일정: 끝난 일정은 숨기고, 남은 것 가운데 앞의 n 개만 보인다
-    root.querySelectorAll('[data-up-list]').forEach(function (list) {
-      var limit = parseInt(list.dataset.limit || '5', 10), shown = 0;
-      list.querySelectorAll('.up-item[data-end]').forEach(function (li) {
-        li.hidden = ended(li, t) || shown >= limit;
-        li.classList.toggle('up-first', !li.hidden && shown === 0);
-        if (!li.hidden) shown++;
-      });
-      var empty = list.parentNode.querySelector('[data-up-empty]');
-      if (empty) empty.hidden = shown > 0;
-    });
-    // 일정 '예정된 일정' 탭: 게시 뒤에 끝난 일정을 숨기고 탭의 개수를 고친다
-    root.querySelectorAll('[data-sched-when="upcoming"]').forEach(function (tabs) {
-      var scope = tabs.closest('main') || root, left = 0, total = 0;
-      scope.querySelectorAll('.sched-month').forEach(function (sec) {
-        var first = true;
-        sec.querySelectorAll('.sched-item[data-end]').forEach(function (li) {
-          total++;
-          li.hidden = ended(li, t);
-          li.classList.toggle('sched-first', !li.hidden && first);
-          if (!li.hidden) { left++; first = false; }
-        });
-        sec.hidden = first;                  // 그 달 일정이 모두 끝났으면 달 카드째로 숨김
-      });
-      var n = tabs.querySelector('[data-when-tab="upcoming"] small');
-      if (n && total) n.textContent = left;
-      var empty = scope.querySelector('[data-sched-empty]');
-      if (empty) empty.hidden = !(total && !left);
-    });
-  }
-  window.superstarsApplyDates = function (today) { applyDates(document, today); };
+  // ---- 날짜 표시(D데이·'기준' 날짜·끝난 일정 숨기기)는 static/dates.js 가 맡는다.
+  // base.html 이 본문 바로 뒤에 인라인으로 넣어 먼저 돌고, 여기서는 바꿔 끼운 화면에 다시 적용만 한다.
+  function applyDates(root) { if (window.superstarsDates) window.superstarsDates.apply(root); }
 
   function copyText(text) {
     if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text);
@@ -105,7 +30,7 @@
       document.body.removeChild(ta);
       if (ok) resolve(); else reject(new Error('copy failed'));
     });
-  }   // 다른 날짜로 확인할 때 쓰는 도우미
+  }
 
   // ---- 떠 있는 말풍선: [data-tip] 에 마우스를 올리면 보이고(떼면 닫힘), 누르면 고정(다른 곳을 누르거나 Esc 로 닫힘).
   // 내용은 그 안의 숨은 [data-tip-body]. 표가 가로 스크롤 상자 안에 있어 잘리지 않도록 body 에 붙인 고정 위치 상자 하나를 쓴다
@@ -513,10 +438,135 @@
     });
   }
 
+  // ---- 홈 달력 (다가올 일정 아래). 일정은 [data-mcal-data] JSON(views.month_calendar_items), 오늘은 dates.js 가 준다.
+  // 이번 달부터 열고 ‹ › 로 일정이 있는 달 범위 안에서 옮긴다. 일정이 있는 날을 누르면 아래에 그날 일정(다시 누르면 닫힘).
+  var MCAL_WD = ['일', '월', '화', '수', '목', '금', '토'];
+  var MCAL_RES = { W: '승', L: '패', D: '무' };
+  function mk(tag, cls, text) {                // 글은 textContent 로만 넣는다 (일정 제목·장소는 바깥 사이트에서 온 글)
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined && text !== null) e.textContent = text;
+    return e;
+  }
+  function bindMonthCal(box) {
+    var D = window.superstarsDates;
+    if (box.dataset.bound || !D) return;
+    var items;
+    try { items = JSON.parse(box.querySelector('[data-mcal-data]').textContent); } catch (e) { return; }
+    box.dataset.bound = '1';
+    function iso(n) { return new Date(n * 86400000).toISOString().slice(0, 10); }
+    function md(n) { var d = new Date(n * 86400000); return (d.getUTCMonth() + 1) + '/' + d.getUTCDate() + '(' + MCAL_WD[d.getUTCDay()] + ')'; }
+    function monthIdx(s) { return (+s.slice(0, 4)) * 12 + (+s.slice(5, 7)) - 1; }   // 'YYYY-MM…' → 달 번호
+
+    var byDay = {}, lo = null, hi = null;
+    items.forEach(function (it) {
+      var s = D.dayNum(it.d), e = D.dayNum(it.e);
+      if (s === null) return;
+      if (e === null || e < s) e = s;
+      e = Math.min(e, s + 62);                       // 잘못 넣은 긴 일정이 달력을 채우지 않게
+      for (var n = s; n <= e; n++) (byDay[iso(n)] = byDay[iso(n)] || []).push(it);
+      lo = lo === null ? monthIdx(it.d) : Math.min(lo, monthIdx(it.d));
+      hi = hi === null ? monthIdx(iso(e)) : Math.max(hi, monthIdx(iso(e)));
+    });
+
+    var grid = box.querySelector('[data-mcal-grid]'), title = box.querySelector('[data-mcal-title]'),
+        dayBox = box.querySelector('[data-mcal-day]'), thisBtn = box.querySelector('[data-mcal-this]'),
+        prev = box.querySelector('[data-mcal-move="-1"]'), next = box.querySelector('[data-mcal-move="1"]');
+    var today = D.today(), cur = monthIdx(today), sel = byDay[today] ? today : null;
+
+    function dotOf(it, day) {
+      if (it.r) return it.r;                                      // W·L·D
+      if (it.st === 'canceled') return 'X';
+      if (it.kind === 'event') return 'ev';
+      return day < today ? 'D' : 'up';                            // 지났는데 결과가 없는 경기는 회색
+    }
+    function render() {
+      var first = Math.min(lo === null ? cur : lo, monthIdx(today)), last = Math.max(hi === null ? cur : hi, monthIdx(today));
+      cur = Math.max(first, Math.min(last, cur));
+      var y = Math.floor(cur / 12), m = cur % 12;
+      title.textContent = y + '년 ' + (m + 1) + '월';
+      prev.disabled = cur <= first;
+      next.disabled = cur >= last;
+      thisBtn.hidden = cur === monthIdx(today);
+      grid.textContent = '';
+      MCAL_WD.forEach(function (w, i) { grid.appendChild(mk('span', 'mcal-wd' + (i === 0 ? ' sun' : i === 6 ? ' sat' : ''), w)); });
+      var start = Math.round(Date.UTC(y, m, 1) / 86400000), days = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+      var lead = new Date(start * 86400000).getUTCDay();
+      for (var i = 0; i < lead; i++) grid.appendChild(mk('span', 'mcal-cell blank'));
+      for (var d = 1; d <= days; d++) {
+        var key = iso(start + d - 1), list = byDay[key], wd = (lead + d - 1) % 7;
+        var cell = mk(list ? 'button' : 'span', 'mcal-cell' + (wd === 0 ? ' sun' : wd === 6 ? ' sat' : '') +
+          (key === today ? ' is-today' : key < today ? ' past' : '') + (key === sel ? ' is-sel' : ''));
+        cell.appendChild(mk('span', 'mcal-num', d));
+        if (list) {
+          cell.type = 'button';
+          cell.dataset.day = key;
+          cell.setAttribute('aria-label', (m + 1) + '월 ' + d + '일 일정 ' + list.length + '개');
+          cell.setAttribute('aria-pressed', key === sel ? 'true' : 'false');
+          var dots = mk('span', 'mcal-dots');
+          list.slice(0, 3).forEach(function (it) { dots.appendChild(mk('i', 'mdot mdot-' + dotOf(it, key))); });
+          if (list.length > 3) dots.appendChild(mk('span', 'mcal-more', '+'));
+          cell.appendChild(dots);
+        }
+        grid.appendChild(cell);
+      }
+      renderDay();
+    }
+    function renderDay() {
+      var list = sel && byDay[sel];
+      dayBox.hidden = !list;
+      dayBox.textContent = '';
+      if (!list) return;
+      dayBox.appendChild(mk('h3', null, md(D.dayNum(sel)) + (sel === today ? ' 오늘' : '') + ' 일정'));
+      var ul = mk('ul');
+      list.forEach(function (it) {
+        var li = mk('li', 'kind-' + it.kind);
+        var when = it.e && it.e !== it.d ? md(D.dayNum(it.d)) + '~' + md(D.dayNum(it.e)) : (it.t || '');
+        if (when) li.appendChild(mk('span', 'mcal-time', when));
+        li.appendChild(mk('strong', 'mcal-ttl', it.title));
+        if (it.o) li.appendChild(mk('span', 'order order-' + (it.o === '선공' ? 'first' : 'last'), it.o));
+        if (it.score) li.appendChild(mk('span', 'mcal-score', it.score));
+        if (it.r) li.appendChild(mk('span', 'res res-' + it.r, MCAL_RES[it.r] || it.r));
+        else if (it.st === 'canceled') li.appendChild(mk('span', 'res res-X', '취소'));
+        if (it.sub) li.appendChild(mk('span', 'muted', it.sub));
+        if (it.lg) li.appendChild(mk('span', 'badge' + (it.lc ? ' ' + it.lc : ''), it.lg));
+        if (it.v) {
+          var a = mk('a', 'venue', '📍 ' + it.v);
+          a.href = 'https://map.naver.com/p/search/' + encodeURIComponent(it.v);
+          a.target = '_blank';
+          a.rel = 'noopener';
+          li.appendChild(a);
+        }
+        ul.appendChild(li);
+      });
+      dayBox.appendChild(ul);
+    }
+
+    grid.addEventListener('click', function (e) {
+      var b = e.target.closest ? e.target.closest('button[data-day]') : null;
+      if (!b) return;
+      sel = sel === b.dataset.day ? null : b.dataset.day;
+      render();
+    });
+    prev.addEventListener('click', function () { cur--; render(); });
+    next.addEventListener('click', function () { cur++; render(); });
+    thisBtn.addEventListener('click', function () { cur = monthIdx(today); sel = byDay[today] ? today : null; render(); });
+    box.addEventListener('superstars:today', function (e) {   // 열어 둔 탭을 다른 날 다시 볼 때 (dates.js)
+      if (!e.detail || e.detail === today) return;
+      var wasThis = cur === monthIdx(today);
+      today = e.detail;
+      if (wasThis) cur = monthIdx(today);
+      render();
+    });
+    box.hidden = false;
+    render();
+  }
+
   function init(root) {
     root = root || document;
     applyDates(root);
     showAdminBits(root);
+    root.querySelectorAll('[data-mcal]').forEach(bindMonthCal);
     root.querySelectorAll('[data-md-preview]').forEach(bindMdPreview);
     hideTip();                                  // 정적 사이트에서 내용을 바꿔 끼울 때 예전 말풍선은 닫는다
     root.querySelectorAll('[data-tip]').forEach(bindTip);

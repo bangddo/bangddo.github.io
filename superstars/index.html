@@ -5,8 +5,111 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0f2d5c">
   <title>슈퍼스타즈 대시보드</title>
-  <link rel="icon" href="/superstars/static/favicon.ico?v=1796608287">
-  <link rel="stylesheet" href="/superstars/static/style.css?v=1796608287">
+  <link rel="icon" href="/superstars/static/favicon.ico?v=1797214888">
+  
+  <script>// 날짜 표시는 브라우저에서 다시 계산한다.
+// 정적 사이트(GitHub Pages)는 게시한 날 기준으로 만들어지므로, 열 때마다 오늘(한국 시간) 기준으로
+// D데이·'기준' 날짜를 고치고, 게시 뒤에 끝난 일정은 다가올 일정과 '예정된 일정' 탭에서 숨긴다.
+// base.html 이 이 파일을 <head> 에 그대로 끼워 넣고(인라인), 본문을 읽는 도중 superstarsDates.apply() 를 부른다:
+// </main> 바로 뒤, 그리고 홈은 방문자 카운터(외부 스크립트, 받는 동안 화면이 멈춘 채 보임) 바로 앞.
+// app.js(defer)만 기다리면 그 사이 게시한 날의 D데이가 보였다. app.js 는 바꿔 끼운 화면에 apply 를 다시 부른다.
+(function () {
+  var WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
+  var shownFor = null;                     // 마지막으로 날짜를 맞춘 날 (다른 날 탭을 다시 보면 새로 계산)
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+  function todayKST() {
+    try {
+      var s = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+      if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+    } catch (e) { /* 아래 방식으로 */ }
+    var d = new Date();
+    return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+  }
+  function dayNum(s) {                     // 'YYYY-MM-DD' → 1970-01-01 부터 센 날 수
+    var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s || '');
+    return m ? Math.round(Date.UTC(+m[1], +m[2] - 1, +m[3]) / 86400000) : null;
+  }
+  function fmtDate(s) {                    // 서버의 fmt_date 와 같은 모양: 2026.10.31(토)
+    var n = dayNum(s);
+    if (n === null) return '';
+    var d = new Date(n * 86400000);
+    return d.getUTCFullYear() + '.' + pad2(d.getUTCMonth() + 1) + '.' + pad2(d.getUTCDate()) + '(' + WEEKDAYS[d.getUTCDay()] + ')';
+  }
+  function ddayLabel(start, end, today) {  // 서버의 dday_span 과 같은 규칙
+    var s = dayNum(start), e = dayNum(end), t = dayNum(today);
+    if (s === null || t === null) return null;
+    if (e !== null && e > s && s < t && t <= e) return '진행 중';
+    var diff = s - t;
+    if (diff === 0) return '오늘';
+    if (diff === 1) return '내일';
+    return diff > 1 ? 'D-' + diff : '';
+  }
+  function ended(el, t) {
+    var e = dayNum(el.dataset.end);
+    return e !== null && e < t;
+  }
+  function apply(root, today) {
+    root = root || document;
+    today = today || todayKST();
+    var t = dayNum(today);
+    if (t === null) return;
+    shownFor = today;
+    root.querySelectorAll('[data-today-label]').forEach(function (el) { el.textContent = fmtDate(today) + ' 기준'; });
+    root.querySelectorAll('.dday[data-start]').forEach(function (el) {
+      var label = ddayLabel(el.dataset.start, el.dataset.end, today);
+      if (label === null) return;
+      el.textContent = label;
+      el.classList.toggle('today', label === '오늘' || label === '내일' || label === '진행 중');
+    });
+    // 홈 다가올 일정: 끝난 일정은 숨기고, 남은 것 가운데 앞의 n 개만 보인다
+    root.querySelectorAll('[data-up-list]').forEach(function (list) {
+      var limit = parseInt(list.dataset.limit || '5', 10), shown = 0;
+      list.querySelectorAll('.up-item[data-end]').forEach(function (li) {
+        li.hidden = ended(li, t) || shown >= limit;
+        li.classList.toggle('up-first', !li.hidden && shown === 0);
+        if (!li.hidden) shown++;
+      });
+      var empty = list.parentNode.querySelector('[data-up-empty]');
+      if (empty) empty.hidden = shown > 0;
+    });
+    // 일정 '예정된 일정' 탭: 게시 뒤에 끝난 일정을 숨기고 탭의 개수를 고친다
+    root.querySelectorAll('[data-sched-when="upcoming"]').forEach(function (tabs) {
+      var scope = tabs.closest('main') || root, left = 0, total = 0;
+      scope.querySelectorAll('.sched-month').forEach(function (sec) {
+        var first = true;
+        sec.querySelectorAll('.sched-item[data-end]').forEach(function (li) {
+          total++;
+          li.hidden = ended(li, t);
+          li.classList.toggle('sched-first', !li.hidden && first);
+          if (!li.hidden) { left++; first = false; }
+        });
+        sec.hidden = first;                  // 그 달 일정이 모두 끝났으면 달 카드째로 숨김
+      });
+      var n = tabs.querySelector('[data-when-tab="upcoming"] small');
+      if (n && total) n.textContent = left;
+      var empty = scope.querySelector('[data-sched-empty]');
+      if (empty) empty.hidden = !(total && !left);
+    });
+    // 홈 달력(app.js 가 그림)에 오늘이 바뀌었다고 알린다
+    root.querySelectorAll('[data-mcal]').forEach(function (el) {
+      el.dispatchEvent(new CustomEvent('superstars:today', { detail: today }));
+    });
+  }
+
+  // 휴대폰은 열어 둔 탭을 새로고침 없이 그대로 다시 띄우는 일이 많다. 그 사이 날짜가 바뀌었으면 다시 계산
+  function refresh() { if (todayKST() !== shownFor) apply(document); }
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) refresh(); });
+  window.addEventListener('pageshow', refresh);
+  window.addEventListener('focus', refresh);
+
+  window.superstarsDates = {
+    apply: apply, dayNum: dayNum,
+    today: function () { return shownFor || todayKST(); }   // 화면에 맞춘 날 (확인용으로 다른 날을 넣었으면 그 날)
+  };
+  window.superstarsApplyDates = function (today) { apply(document, today); };   // 다른 날짜로 확인할 때 쓰는 도우미
+})();
+</script>
+  <link rel="stylesheet" href="/superstars/static/style.css?v=1797214888">
   <link rel="alternate" type="text/calendar" title="슈퍼스타즈 일정" href="/superstars/calendar.ics">
 </head>
 <body data-static="1" data-base="/superstars">
@@ -31,14 +134,14 @@
   
 <div class="grid-2">
   <section class="card">
-    <h2>다가올 일정 <small class="muted" data-today-label>2026.12.07(월) 기준</small></h2>
+    <h2>다가올 일정 <small class="muted" data-today-label>2026.12.14(월) 기준</small></h2>
     
     <ul class="up-list" data-up-list data-limit="5">
       
       
       <li class="up-item kind-event up-first" data-end="2026-12-19" >
         <div class="up-date">
-          <span class="dday " data-start="2026-12-19" data-end="2026-12-19">D-12</span>
+          <span class="dday " data-start="2026-12-19" data-end="2026-12-19">D-5</span>
           <span class="when">12/19(토) 11:00</span>
         </div>
         <div class="up-main">
@@ -58,6 +161,23 @@
       
     </ul>
     <p class="empty" data-up-empty hidden>예정된 일정이 없습니다.</p>
+    
+    
+    
+    <div class="mcal" data-mcal hidden>
+      <script type="application/json" data-mcal-data>[{"d": "2026-02-21", "e": "2026-02-21", "kind": "game", "lc": "lg-5", "lg": "\uc131\ub0a8", "o": "\uc120\uacf5", "r": "D", "score": "9 : 9", "st": "finished", "sub": "", "t": "15:00", "title": "vs PENNANT", "v": "\ubc31\ud604\uc57c\uad6c\uc7a5"}, {"d": "2026-02-28", "e": "2026-02-28", "kind": "game", "lc": "lg-3", "lg": "\uacbd\ud76c", "o": "\ud6c4\uacf5", "r": "L", "score": "6 : 18", "st": "finished", "sub": "", "t": "13:30", "title": "vs ACE Twins", "v": "\uacbd\ud76c2\uad6c\uc7a5"}, {"d": "2026-03-07", "e": "2026-03-07", "kind": "game", "lc": "lg-5", "lg": "\uc131\ub0a8", "o": "\ud6c4\uacf5", "r": "W", "score": "11 : 5", "st": "finished", "sub": "", "t": "08:30", "title": "vs Big Hits", "v": "\ud0c4\ucc9c\uc57c\uad6c\uc7a5"}, {"d": "2026-03-14", "e": "2026-03-14", "kind": "game", "lc": "lg-3", "lg": "\uacbd\ud76c", "o": "\uc120\uacf5", "r": "L", "score": "0 : 8", "st": "finished", "sub": "", "t": "09:30", "title": "vs \ub85c\ucee4\uc2a4\ud2b8", "v": "\uacbd\ud76c2\uad6c\uc7a5"}, {"d": "2026-03-21", "e": "2026-03-21", "kind": "game", "lc": "lg-5", "lg": "\uc131\ub0a8", "o": "\uc120\uacf5", "r": "L", "score": "13 : 14", "st": "finished", "sub": "", "t": "06:30", "title": "vs GP Cobras", "v": "\ud0c4\ucc9c\uc57c\uad6c\uc7a5"}, {"d": "2026-03-28", "e": "2026-03-28", "kind": "game", "lc": "lg-3", "lg": "\uacbd\ud76c", "o": "\ud6c4\uacf5", "r": "L", "score": "12 : 13", "st": "finished", "sub": "", "t": "12:30", "title": "vs \ube0c\ub808\uc774\ucee4\uc2a4", "v": "\uacbd\ud76c2\uad6c\uc7a5"}, {"d": "2026-04-04", "e": "2026-04-04", "kind": "game", "lc": "lg-3", "lg": "\uacbd\ud76c", "o": "\ud6c4\uacf5", "r": "W", "score": "8 : 7", "st": "finished", "sub": "", "t": "12:30", "title": "vs \ubca4\uce58\ud074\ub9ac\uc5b4", "v": "\uacbd\ud76c2\uad6c\uc7a5"}, {"d": "2026-04-18", "e": "2026-04-18", "kind": "game", "lc": "lg-3", "lg": "\uacbd\ud76c", "o": "\uc120\uacf5", "r": "W", "score": "17 : 10", "st": "finished", "sub": "", "t": "06:30", "title": "vs Aliens", "v": "\uacbd\ud76c2\uad6c\uc7a5"}, {"d": "2026-04-25", "e": "2026-04-25", "kind": "game", "lc": "lg-3", "lg": "\uacbd\ud76c", "o": "\uc120\uacf5", "r": "L", "score": "14 : 15", "st": "finished", "sub": "", "t": "14:30", "title": "vs \uc544\uc774\uc5b8\ub9e8\ud2f0\uc2a4", "v": "\uacbd\ud76c2\uad6c\uc7a5"}, {"d": "2026-05-02", "e": "2026-05-02", "kind": "game", "lc": "lg-5", "lg": "\uc131\ub0a8", "o": "\ud6c4\uacf5", "r": "W", "score": "7 : 0", "st": "finished", "sub": "", "t": "13:00", "title": "vs LINE Rangers", "v": "\ubaa8\ub780\uc57c\uad6c\uc7a5"}, {"d": "2026-05-09", "e": "2026-05-09", "kind": "game", "lc": "lg-3", "lg": "\uacbd\ud76c", "o": "\ud6c4\uacf5", "r": "W", "score": "17 : 16", "st": "finished", "sub": "", "t": "14:30", "title": "vs \ud638\uc57c\uc2a4\ud1b0\uc2a4", "v": "\uacbd\ud76c2\uad6c\uc7a5"}, {"d": "2026-05-16", "e": "2026-05-16", "kind": "game", "lc": "lg-3", "lg": "\uacbd\ud76c", "o": "\ud6c4\uacf5", "r": "L", "score": "5 : 6", "st": "finished", "sub": "", "t": "12:30", "title": "vs WEGO", "v": "\uacbd\ud76c2\uad6c\uc7a5"}, {"d": "2026-05-16", "e": "2026-05-16", "kind": "game", "lc": "lg-5", "lg": "\uc131\ub0a8", "o": "\ud6c4\uacf5", "r": "W", "score": "9 : 5", "st": "finished", "sub": "", "t": "17:00", "title": "vs \uc704\ub4dc\ud2b8\uc708\uc2a4", "v": "\ubc31\ud604\uc57c\uad6c\uc7a5"}, {"d": "2026-05-23", "e": "2026-05-23", "kind": "game", "lc": "lg-3", "lg": "\uacbd\ud76c", "o": "\uc120\uacf5", "r": "L", "score": "2 : 15", "st": "finished", "sub": "", "t": "16:30", "title": "vs Team DIESEL", "v": "\uacbd\ud76c2\uad6c\uc7a5"}, {"d": "2026-05-30", "e": "2026-05-30", "kind": "game", "lc": "lg-5", "lg": "\uc131\ub0a8", "o": "\uc120\uacf5", "r": "L", "score": "5 : 11", "st": "finished", "sub": "", "t": "15:00", "title": "vs \uc0e4\uc0e4\uc0e4", "v": "\ubaa8\ub780\uc57c\uad6c\uc7a5"}, {"d": "2026-06-27", "e": "2026-06-27", "kind": "game", "lc": "lg-5", "lg": "\uc131\ub0a8", "o": "\ud6c4\uacf5", "r": "L", "score": "11 : 19", "st": "finished", "sub": "", "t": "07:00", "title": "vs \ub2e4\ud06c\ud638\uc2a4", "v": "\ubaa8\ub780\uc57c\uad6c\uc7a5"}, {"d": "2026-07-18", "e": "2026-07-18", "kind": "game", "lc": "lg-5", "lg": "\uc131\ub0a8", "o": "\uc120\uacf5", "r": "W", "score": "9 : 4", "st": "finished", "sub": "", "t": "13:00", "title": "vs \ubd84\ub2f9\uc2a4\ud0c0\uc988", "v": "\ubaa8\ub780\uc57c\uad6c\uc7a5"}, {"d": "2026-07-25", "e": "2026-07-25", "kind": "game", "lc": "lg-5", "lg": "\uc131\ub0a8", "o": "\uc120\uacf5", "r": "W", "score": "13 : 4", "st": "finished", "sub": "", "t": "08:30", "title": "vs \uc5d0\uc790\uc774\uac11\uc2a4", "v": "\ud0c4\ucc9c\uc57c\uad6c\uc7a5"}, {"d": "2026-08-15", "e": "2026-08-15", "kind": "game", "lc": "lg-5", "lg": "\uc131\ub0a8", "o": "\ud6c4\uacf5", "r": "W", "score": "22 : 6", "st": "finished", "sub": "", "t": "18:30", "title": "vs AI BEYLESS", "v": "\ud0c4\ucc9c\uc57c\uad6c\uc7a5"}, {"d": "2026-08-29", "e": "2026-08-29", "kind": "game", "lc": "lg-5", "lg": "\uc131\ub0a8", "o": "\ud6c4\uacf5", "r": "L", "score": "8 : 9", "st": "finished", "sub": "", "t": "13:00", "title": "vs \ubd84\ub2f9\ud53c\uc5d0\uc2a4\ud0c0", "v": "\ubc31\ud604\uc57c\uad6c\uc7a5"}, {"d": "2026-09-05", "e": "2026-09-05", "kind": "game", "lc": "lg-11", "lg": "\uad11\uc8fc", "o": "\uc120\uacf5", "r": "L", "score": "5 : 9", "st": "finished", "sub": "", "t": "09:00", "title": "vs \ud0b9\uc2a4\ubcfc", "v": "G \uc2a4\ud0c0\ub514\uc6c0 \uc57c\uad6c\uc7a5"}, {"d": "2026-09-12", "e": "2026-09-12", "kind": "game", "lc": "lg-11", "lg": "\uad11\uc8fc", "o": "\ud6c4\uacf5", "r": "W", "score": "15 : 5", "st": "finished", "sub": "", "t": "09:00", "title": "vs \uc57c\uc6b0", "v": "G \uc2a4\ud0c0\ub514\uc6c0 \uc57c\uad6c\uc7a5"}, {"d": "2026-10-10", "e": "2026-10-10", "kind": "game", "lc": "lg-5", "lg": "\uc131\ub0a8", "o": "\uc120\uacf5", "r": "L", "score": "13 : 14", "st": "finished", "sub": "", "t": "11:00", "title": "vs HEAT", "v": "\ubc31\ud604\uc57c\uad6c\uc7a5"}, {"d": "2026-10-17", "e": "2026-10-17", "kind": "game", "lc": "lg-5", "lg": "\uc131\ub0a8", "o": "\uc120\uacf5", "r": "L", "score": "6 : 16", "st": "finished", "sub": "", "t": "11:00", "title": "vs \ub77c\uc774\ub178\uc988", "v": "\ubaa8\ub780\uc57c\uad6c\uc7a5"}, {"d": "2026-10-17", "e": "2026-10-17", "kind": "game", "lc": "lg-11", "lg": "\uad11\uc8fc", "o": "\uc120\uacf5", "r": "L", "score": "11 : 13", "st": "finished", "sub": "", "t": "15:00", "title": "vs MTB", "v": "G \uc2a4\ud0c0\ub514\uc6c0 \uc57c\uad6c\uc7a5"}, {"d": "2026-10-24", "e": "2026-10-24", "kind": "game", "lc": "lg-11", "lg": "\uad11\uc8fc", "o": "\uc120\uacf5", "r": "L", "score": "10 : 15", "st": "finished", "sub": "", "t": "07:00", "title": "vs \ub098\uc774\ud2b8\ud638\ud06c\uc2a4", "v": "G \uc2a4\ud0c0\ub514\uc6c0 \uc57c\uad6c\uc7a5"}, {"d": "2026-10-31", "e": "2026-10-31", "kind": "event", "lc": "", "lg": "\uacbd\uae30", "o": "", "r": "", "score": "", "st": "event", "sub": "vs \ubc84\uc2a4\ud130\uc988", "t": "13:00", "title": "vs \ubc84\uc2a4\ud130\uc988", "v": "\ubaa8\ud604 \ub808\uc2a4\ud53c\uc544 \uc57c\uad6c\uc7a5"}, {"d": "2026-11-07", "e": "2026-11-07", "kind": "game", "lc": "lg-11", "lg": "\uad11\uc8fc", "o": "\ud6c4\uacf5", "r": "W", "score": "17 : 16", "st": "finished", "sub": "", "t": "11:00", "title": "vs Leporem", "v": "G \uc2a4\ud0c0\ub514\uc6c0 \uc57c\uad6c\uc7a5"}, {"d": "2026-11-14", "e": "2026-11-14", "kind": "game", "lc": "lg-11", "lg": "\uad11\uc8fc", "o": "\uc120\uacf5", "r": "W", "score": "11 : 9", "st": "finished", "sub": "", "t": "13:00", "title": "vs \uad11\uc8fc \uc5b4\ubca4\uc800\uc2a4", "v": "G \uc2a4\ud0c0\ub514\uc6c0 \uc57c\uad6c\uc7a5"}, {"d": "2026-11-21", "e": "2026-11-21", "kind": "game", "lc": "lg-11", "lg": "\uad11\uc8fc", "o": "\ud6c4\uacf5", "r": "L", "score": "5 : 16", "st": "finished", "sub": "", "t": "09:00", "title": "vs IMPACTER\u0027S", "v": "G \uc2a4\ud0c0\ub514\uc6c0 \uc57c\uad6c\uc7a5"}, {"d": "2026-11-21", "e": "2026-11-22", "kind": "event", "lc": "", "lg": "\ubaa8\uc784", "o": "", "r": "", "score": "", "st": "event", "sub": "", "t": "15:00", "title": "2026 \ucd1d\ud68c", "v": "\uc6a9\uc778 \ub354\ud6c4\ud39c\uc158"}, {"d": "2026-12-19", "e": "2026-12-19", "kind": "event", "lc": "", "lg": "\uc5f0\uc2b5", "o": "", "r": "", "score": "", "st": "event", "sub": "", "t": "11:00", "title": "\uc5f0\uc2b5 + \uccad\ubc31\uc804", "v": "\ubaa8\ud604\ub808\uc2a4\ud53c\uc544"}]</script>
+      <div class="mcal-head">
+        <button type="button" class="mcal-nav" data-mcal-move="-1" aria-label="이전 달">‹</button>
+        <strong class="mcal-title" data-mcal-title aria-live="polite"></strong>
+        <button type="button" class="mcal-nav" data-mcal-move="1" aria-label="다음 달">›</button>
+        <button type="button" class="mcal-this" data-mcal-this hidden>이번 달</button>
+      </div>
+      <div class="mcal-grid" data-mcal-grid></div>
+      <div class="mcal-legend">
+        <span><i class="mdot mdot-up"></i>예정 경기</span><span><i class="mdot mdot-W"></i>승</span><span><i class="mdot mdot-L"></i>패</span><span><i class="mdot mdot-D"></i>무·결과 없음</span><span><i class="mdot mdot-ev"></i>팀 일정</span>
+      </div>
+      <div class="mcal-day" data-mcal-day hidden></div>
+    </div>
     
     <p class="more"><a href="/superstars/schedule/">전체 일정 보기 →</a></p>
   </section>
@@ -150,14 +270,18 @@
     </section>
   </div>
 </div>
+
+<script>superstarsDates.apply()</script>
 <div class="visitor-footer">
   <script type="text/javascript" src="https://counter.websiteout.com/js/36/0/0/0"></script>
 </div>
 
 </main>
 
+<script>superstarsDates.apply()</script>
+
 <footer class="container footer">
-  <span>마지막 동기화: 2026.12.07(월) 10:51 · 게시 2026.12.07(월) 10:51</span>
+  <span>마지막 동기화: 2026.12.07(월) 10:51 · 게시 2026.12.14(월) 11:21</span>
   
   <span class="cal-links" data-calendar="/superstars/calendar.ics">📅 캘린더 구독
     <a href="/superstars/calendar.ics" data-cal="webcal" title="아이폰·맥 캘린더에 구독 추가 (일정이 바뀌면 자동으로 따라 바뀜)">아이폰·맥</a> ·
@@ -166,7 +290,7 @@
   </span>
 </footer>
 <script type="application/json" id="adminPerms">{"coach": ["events", "lineup", "notices", "players"], "gm": ["events", "leagues", "lineup", "notices", "players"], "manager": ["events", "lineup", "notices", "players"], "master": ["columns", "events", "leagues", "lineup", "notices", "players", "publish", "qual", "raw", "sync", "team_names"], "treasurer": ["events", "notices", "players"]}</script>
-<script src="/superstars/static/app.js?v=1796608287" defer></script>
+<script src="/superstars/static/app.js?v=1797214888" defer></script>
 
 </body>
 </html>
