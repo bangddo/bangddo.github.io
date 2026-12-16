@@ -729,6 +729,37 @@
       f.addEventListener('submit', function () { dirty = false; });
       window.addEventListener('beforeunload', function (e) { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
     });
+    // 선수 명부·다음 시즌 선수단: 새 선수 줄을 여러 개 만들었다 지웠다 하고 한 번에 저장한다 (관리자).
+    // 줄은 <template data-new-row> 를 복사해 __i__ 를 줄 번호로 바꿔 넣는다(필드 이름 new_*_<번호>). 이름이 빈 줄은 서버가 무시.
+    root.querySelectorAll('form[data-new-rows]').forEach(function (f) {
+      var tpl = f.querySelector('template[data-new-row]'), tbody = f.querySelector('tbody');
+      if (f.dataset.rowsBound || !tpl || !tbody) return;
+      f.dataset.rowsBound = '1';
+      var MAX = 30, next = tbody.querySelectorAll('tr.new-row').length;
+      function rows() { return tbody.querySelectorAll('tr.new-row'); }
+      function filled(tr) {
+        return Array.prototype.some.call(tr.querySelectorAll('input[type=text]'), function (i) { return i.value.trim() !== ''; });
+      }
+      function add() {
+        if (rows().length >= MAX) { window.alert('새 선수 칸은 한 번에 ' + MAX + '개까지 만들 수 있습니다. 먼저 저장한 뒤 이어서 추가해 주세요.'); return; }
+        var holder = document.createElement('tbody');
+        holder.innerHTML = tpl.innerHTML.replace(/__i__/g, String(next++));
+        var tr = holder.querySelector('tr');
+        if (!tr) return;
+        tbody.appendChild(tr);
+        var name = tr.querySelector('input[name^="new_name_"]');
+        if (name) name.focus();
+      }
+      f.querySelectorAll('[data-add-row]').forEach(function (b) { b.hidden = false; b.addEventListener('click', add); });
+      f.querySelectorAll('[data-remove-row]').forEach(function (b) { b.hidden = false; });
+      f.addEventListener('click', function (e) {
+        var b = e.target.closest ? e.target.closest('[data-remove-row]') : null;
+        if (!b) return;
+        var tr = b.closest('tr');
+        if (filled(tr) && !window.confirm('적어 둔 내용이 있는 칸입니다. 이 칸을 지울까요?')) return;
+        tr.remove();
+      });
+    });
     // formaction 으로 다른 주소에 보내는 버튼의 확인창 (예: 명부의 삭제)
     root.querySelectorAll('button[data-confirm]').forEach(function (b) {
       b.addEventListener('click', function (e) { if (!window.confirm(b.dataset.confirm)) e.preventDefault(); });
