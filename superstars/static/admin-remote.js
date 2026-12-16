@@ -233,7 +233,9 @@
   view.addEventListener('submit', function (e) {
     if (e.defaultPrevented) return;                  // 확인 창에서 취소한 경우 등
     var f = e.target;
-    var rel = toRel(f.getAttribute('action') || location.href);
+    // 누른 버튼에 formaction 이 있으면(명부의 '삭제' 등) 폼의 action 대신 그 주소로 보낸다
+    var sub = e.submitter && e.submitter.getAttribute ? e.submitter : null;
+    var rel = toRel((sub && sub.getAttribute('formaction')) || f.getAttribute('action') || location.href);
     if (!rel) return;
     e.preventDefault();
     var pairs = [];
